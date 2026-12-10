@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>واصل - العميل</title>
+<style>
+body{font-family:Tahoma,sans-serif;max-width:640px;margin:auto;padding:16px;background:#f4f6f8}
+section,article{background:#fff;padding:16px;border-radius:12px;margin-bottom:12px}
+select,input,textarea,button{width:100%;box-sizing:border-box;padding:10px;margin:6px 0;font:inherit}
+button{background:#0b6e4f;color:#fff;border:0;border-radius:8px;cursor:pointer}
+button.second{background:#fff;color:#0b6e4f;border:1px solid #0b6e4f}
+.note{color:#555;font-size:.9em}
+</style>
+</head>
+<body>
+<h1>واصل</h1>
+<p class="note">نسخة تجريبية ببيانات وهمية. لا تكتب بيانات حقيقية.</p>
+
+<section id="auth">
+  <h2>حسابك</h2>
+  <input id="user" placeholder="اسم المستخدم (إنجليزي)" autocomplete="username">
+  <input id="password" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)" autocomplete="current-password">
+  <button id="register">إنشاء حساب جديد</button>
+  <button id="login" class="second">دخول</button>
+</section>
+
+<div id="app" hidden>
+  <section>
+    <h2>شكوى جديدة</h2>
+    <select id="tx"></select>
+    <select id="kind">
+      <option value="cash_not_received">لم أستلم النقدية</option>
+      <option value="wrong_transfer">مشكلة في التحويل</option>
+      <option value="unknown_transaction">عملية لا أعرفها</option>
+      <option value="other">أخرى</option>
+    </select>
+    <textarea id="details" maxlength="500" placeholder="اكتب شكواك (لا تكتب بيانات سرية)"></textarea>
+    <button id="send">إرسال الشكوى</button>
+  </section>
+
+  <section>
+    <h2>شكاواي</h2>
+    <p class="note">الرقم المرجعي بيوصلك في <b>تطبيق البنك</b> بعد التحقق بالبصمة، مش هنا.
+      <a href="/bank" target="_blank">افتح تطبيق البنك</a></p>
+    <div id="list"></div>
+  </section>
+
+  <section>
+    <h2>متابعة شكوى</h2>
+    <p class="note">للمتابعة لازم تعمل تحقق أمان من تطبيق البنك الأول.</p>
+    <button id="verify">طلب تحقق أمان</button>
+    <p id="verifyMsg" class="note"></p>
+    <div id="trackBox" hidden>
+      <input id="ref" placeholder="اكتب الرقم المرجعي (WSL-123456)">
+      <button id="track">عرض الشكوى</button>
+    </div>
+    <div id="result"></div>
+  </section>
+</div>
+
+<script>
+let token = "", poller = null;
+const $ = id => document.getElementById(id);
+// textContent بيمنع حقن أكواد من نص الشكوى
+const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text || ""});
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {"Content-Type": "application/json", "Authorization": token},
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const err = new Error(typeof data.detail === "string" ? data.detail : "البيانات غير صحيحة");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+async function act(fn) { try { await fn(); } catch (e) { alert(e.message); } }
+
+async function refreshList() {
+  const items = await api("/api/complaints");
+  $("list").replaceChildren(...items.map(c => {
+    const card = el("article");
+    card.append(el("h3", c.status),
+      el("p", "القسم: " + c.department + " | الرد المستهدف قبل: " + new Date(c.due * 1000).toLocaleString("ar-EG")),
+      el("p", c.ref_issued ? "تم إصدار الرقم المرجعي، شوفه في تطبيق البنك" : "في انتظار خدمة العملاء لإصدار الرقم المرجعي"));
+    return card;
+  }));
+}
+
+async function enter() {
+  const txs = await api("/api/transactions");
+  $("tx").replaceChildren(...txs.map(t => new Option(t.title + " - " + t.amount + " جنيه", t.id)));
+  $("auth").hidden = true;
+  $("app").hidden = false;
+  refreshList();
+}
+
+$("register").onclick = () => act(async () => {
+  await api("/api/register", {user: $("user").value, password: $("password").value});
+  token = (await api("/api/login", {user: $("user").value, password: $("password").value})).token;
+  await enter();
+});
+$("login").onclick = () => act(async () => {
+  token = (await api("/api/login", {user: $("user").value, password: $("password").value})).token;
+  await enter();
+});
+$("send").onclick = () => act(async () => {
+  await api("/api/complaints", {tx: $("tx").value, kind: $("kind").value, details: $("details").value});
+  $("details").value = "";
+  refreshList();
+});
+
+$("verify").onclick = () => act(async () => {
+  await api("/api/verify/request", {});
+  $("verifyMsg").textContent = "افتح تطبيق البنك، اعمل البصمة ووافق على الطلب...";
+  clearInterval(poller);
+  poller = setInterval(async () => {
+    try {
+      const s = (await api("/api/verify/status")).status;
+      if (s === "verified") {
+        clearInterval(poller);
+        $("verifyMsg").textContent = "تم التحقق (صالح 5 دقائق).";
+        $("trackBox").hidden = false;
+      } else if (s === "denied" || s === "none") {
+        clearInterval(poller);
+        $("verifyMsg").textContent = s === "denied" ? "تم رفض الطلب من تطبيق البنك." : "انتهى الطلب، اطلب تحقق جديد.";
+      }
+    } catch (e) { clearInterval(poller); $("verifyMsg").textContent = e.message; }
+  }, 2000);
+});
+
+$("track").onclick = () => act(async () => {
+  const c = await api("/api/track", {ref: $("ref").value});
+  const card = el("article");
+  card.append(el("h3", c.ref + " - " + c.status),
+    el("p", "القسم: " + c.department + " | الرد المستهدف قبل: " + new Date(c.due * 1000).toLocaleString("ar-EG")));
+  if (c.reply) card.append(el("p", "الرد: " + c.reply));
+  c.timeline.forEach(t => card.append(el("div",
+    new Date(t.at * 1000).toLocaleString("ar-EG") + " - " + t.actor + ": " + t.action)));
+  if (c.status === "تم الرد") {
+    const button = el("button", "اعتراض على الرد");
+    button.onclick = () => act(async () => {
+      await api("/api/complaints/" + c.id + "/object", {});
+      alert("تم تسجيل اعتراضك");
+      $("track").onclick();
+    });
+    card.append(button);
+  }
+  $("result").replaceChildren(card);
+  refreshList();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تطبيق البنك (تجريبي)</title>
+<style>
+body{font-family:Tahoma,sans-serif;max-width:420px;margin:auto;padding:16px;background:#e8eef7}
+section,article{background:#fff;padding:16px;border-radius:16px;margin-bottom:12px}
+input,button{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;font:inherit}
+button{background:#123c69;color:#fff;border:0;border-radius:10px;cursor:pointer}
+button.no{background:#fff;color:#a00;border:1px solid #a00}
+.note{color:#555;font-size:.9em}
+.ref{font-size:1.3em;letter-spacing:1px;font-weight:bold}
+</style>
+</head>
+<body>
+<h1>تطبيق البنك</h1>
+<p class="note">محاكاة لتطبيق البنك الرسمي. البصمة هنا زر فقط.</p>
+
+<section id="auth">
+  <input id="user" placeholder="اسم المستخدم" autocomplete="username">
+  <input id="password" type="password" placeholder="كلمة المرور" autocomplete="current-password">
+  <button id="login">دخول</button>
+</section>
+
+<section id="finger" hidden>
+  <p>للمتابعة اعمل تحقق بالبصمة</p>
+  <button id="touch">👆 بصمة / Face ID (محاكاة)</button>
+</section>
+
+<div id="inbox" hidden>
+  <section id="request" hidden>
+    <h3>طلب تحقق من موقع واصل</h3>
+    <p>هل أنت من يحاول متابعة شكوى الآن؟</p>
+    <button id="yes">موافقة</button>
+    <button id="no" class="no">رفض</button>
+  </section>
+  <h2>أرقام شكاواي المرجعية</h2>
+  <div id="refs"></div>
+</div>
+
+<script>
+let token = "", poller = null;
+const $ = id => document.getElementById(id);
+const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text || ""});
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {"Content-Type": "application/json", "Authorization": token},
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const err = new Error(typeof data.detail === "string" ? data.detail : "البيانات غير صحيحة");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+async function act(fn) { try { await fn(); } catch (e) { alert(e.message); } }
+
+async function poll() {
+  try {
+    const data = await api("/api/bank/inbox");
+    $("finger").hidden = true;
+    $("inbox").hidden = false;
+    $("request").hidden = !data.pending;
+    $("refs").replaceChildren(...(data.refs.length ? data.refs.map(r => {
+      const card = el("article");
+      card.append(el("div", r.ref)); card.firstChild.className = "ref";
+      card.append(el("div", r.status + " - " + r.department));
+      return card;
+    }) : [el("p", "لسه مفيش أرقام مرجعية. استنى خدمة العملاء.")]));
+  } catch (e) {
+    if (e.status === 403) { $("inbox").hidden = true; $("finger").hidden = false; }
+    else if (e.status === 401) { clearInterval(poller); location.reload(); }
+  }
+}
+
+$("login").onclick = () => act(async () => {
+  token = (await api("/api/login", {user: $("user").value, password: $("password").value})).token;
+  $("auth").hidden = true;
+  $("finger").hidden = false;
+  poller = setInterval(poll, 2000);
+});
+$("touch").onclick = () => act(async () => { await api("/api/bank/fingerprint", {}); poll(); });
+$("yes").onclick = () => act(async () => { await api("/api/bank/approve", {approve: true}); poll(); });
+$("no").onclick = () => act(async () => { await api("/api/bank/approve", {approve: false}); poll(); });
+</script>
+</body>
+</html>

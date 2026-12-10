@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>واصل - الصيانة</title>
+<style>
+body{font-family:Tahoma,sans-serif;max-width:640px;margin:auto;padding:16px;background:#f4f6f8}
+article{background:#fff;padding:16px;border-radius:12px;margin-bottom:12px;border-right:6px solid #ef8f00}
+article.done{border-right-color:#2e7d32;opacity:.75}
+input,button{width:100%;box-sizing:border-box;padding:10px;margin:6px 0;font:inherit}
+button{background:#123c69;color:#fff;border:0;border-radius:8px;cursor:pointer}
+.row{display:flex;gap:8px}
+.note{color:#555;font-size:.9em}
+</style>
+</head>
+<body>
+<h1>صيانة الماكينات</h1>
+<p class="note">التذاكر بتوصل هنا لما خدمة العملاء تحوّل إنذار ماكينة للصيانة.</p>
+<input id="code" type="password" placeholder="كود الصيانة">
+<button id="load">دخول / تحديث</button>
+<div id="list"></div>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text || ""});
+let timer = null;
+
+async function api(path, body, quiet) {
+  const res = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {"Content-Type": "application/json", "X-Staff-Code": $("code").value},
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  let json = {};
+  try { json = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    if (!quiet) alert(typeof json.detail === "string" ? json.detail : "البيانات غير صحيحة");
+    throw new Error();
+  }
+  return json;
+}
+
+async function load(quiet) {
+  let data;
+  try { data = await api("/api/maint/tickets", undefined, quiet); }
+  catch (e) { if (quiet) { clearInterval(timer); timer = null; } return; }
+  $("list").replaceChildren(...(data.tickets.length ? data.tickets.map(t => {
+    const box = el("article");
+    const done = t.status === "تم الإصلاح";
+    box.className = done ? "done" : "";
+    box.append(el("h3", t.atm + " - " + t.status),
+      el("p", t.note),
+      el("p", "شكاوى مرتبطة: " + t.linked + " | فُتحت: " + new Date(t.created * 1000).toLocaleString("ar-EG")));
+    if (!done) {
+      const row = el("div");
+      row.className = "row";
+      for (const s of ["في الطريق", "تم الإصلاح"]) {
+        const b = el("button", s);
+        b.onclick = async () => { await api("/api/maint/tickets/" + t.id + "/status", {status: s}); load(); };
+        row.append(b);
+      }
+      box.append(row);
+    }
+    return box;
+  }) : [el("p", "مفيش تذاكر صيانة دلوقتي.")]));
+  if (!timer) timer = setInterval(() => load(true), 15000);
+}
+$("load").onclick = () => { clearInterval(timer); timer = null; load(); };
+</script>
+</body>
+</html>
